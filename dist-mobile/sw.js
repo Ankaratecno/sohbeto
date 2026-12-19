@@ -8,7 +8,7 @@
  * scope ile uyumlu bir path'ten servis edilmelidir.
  * Örn: /sohbeto/sw.js  → register('/sohbeto/sw.js', { scope: '/sohbeto/' })
  */
-const VERSION = "v1.0.8";
+const VERSION = "v1.0.9";
 const PRECACHE = `sohbeto-precache-${VERSION}`;
 const RUNTIME_HTML = `sohbeto-html-${VERSION}`;
 const RUNTIME_ASSETS = `sohbeto-assets-${VERSION}`;
@@ -207,7 +207,9 @@ self.addEventListener("push", (event) => {
         badge: `${SCOPE}icons/badge-96.png`,
         ...(payload.image ? { image: payload.image } : {}),
         tag,
-        renotify: true,
+        // Mesajlarda renotify KAPALI: aynı kişiden gelen ikinci push kartı sessizce
+        // günceller (üst üste bildirim sesi sorunu). Aramada ısrar gerekiyor.
+        renotify: isCall,
         silent: false,
         requireInteraction: isCall,
         // Sohbeto imzası: mesaj = kısa "ta-tap", arama = uzun ısrarlı nabız
@@ -237,6 +239,43 @@ self.addEventListener("push", (event) => {
   );
 });
 
+// "Reddet" uygulamayı AÇMADAN çalışır: ret sunucuya yazılır, arayan kişi bunu
+// birkaç saniye içinde görür ve araması kapanır (bkz. supabase/arama.sql).
+// Değerler src/lib/supabase.ts ile aynıdır (herkese açık anahtar).
+const DECLINE_URL = "https://vtqfkrxakvltyurjcwqe.supabase.co/functions/v1/send-push";
+const DECLINE_KEY = "sb_publishable_0An0LLkoNGIJWyxnGoJX6w_KWAozncH";
+
+async function declineCall(data) {
+  const jobs = [];
+  if (data.ring) {
+    jobs.push(
+      fetch(DECLINE_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: DECLINE_KEY,
+          Authorization: `Bearer ${DECLINE_KEY}`,
+        },
+        body: JSON.stringify({ op: "decline", ring: data.ring }),
+      }).catch(() => {}),
+    );
+  }
+  // Uygulama arka planda açıksa (gizli sekme): öne getirmeden haber ver ki
+  // kendi zil ekranını kapatsın ve P2P kanalı varsa oradan da reddetsin.
+  jobs.push(
+    (async () => {
+      const clientList = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      const scopeHref = new URL(SCOPE, self.location.origin).href;
+      for (const client of clientList) {
+        if (client.url.startsWith(scopeHref)) {
+          client.postMessage({ type: "SOHBETO_PUSH_CLICK", action: "decline", data });
+        }
+      }
+    })().catch(() => {}),
+  );
+  await Promise.all(jobs);
+}
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   try {
@@ -252,7 +291,10 @@ self.addEventListener("notificationclick", (event) => {
   if (data.kind) target.searchParams.set("kind", data.kind);
   target.searchParams.set("act", event.action || "open");
   const targetUrl = target.href;
-  if (event.action === "decline") return;
+  if (event.action === "decline") {
+    event.waitUntil(declineCall(data));
+    return;
+  }
   event.waitUntil(
     (async () => {
       const clientList = await self.clients.matchAll({ type: "window", includeUncontrolled: true });

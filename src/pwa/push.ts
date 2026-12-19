@@ -8,6 +8,7 @@ import {
   SUPABASE_URL,
   SUPABASE_PUBLISHABLE_KEY,
 } from "@/lib/supabase";
+import { watchCallDeclineForPush } from "./callDecline";
 
 function urlBase64ToUint8Array(base64String: string): ArrayBuffer {
   const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
@@ -238,6 +239,9 @@ export async function notifyPhone(
   if (!user_ids.length) {
     console.warn("[Sohbeto] Bu numaraya kayıtlı push aboneliği bulunamadı:", p);
   }
+  // Arama: aranan kişi bildirimden "Reddet" derse (uygulaması kapalıyken)
+  // bunu sunucudan öğrenip aramayı hemen kapatabilmek için izlemeye başla.
+  if (kind === "call") watchCallDeclineForPush(p);
   return sendPush({
     phone: p,
     ...(user_ids.length ? { user_ids } : {}),

@@ -604,3 +604,17 @@ Yapılanlar (public/apps/sohbeto-discover.js):
 [2026-09-06 20:10] Canlı yayin: on/arka kamera gecisi eklendi (switchCam). Yeni video izi getUserMedia({facingMode}) ile alinip giden PeerJS cagrilarinda sender.replaceTrack ile degistiriliyor, yerel akista eski iz durdurulup yenisi ekleniyor, PC modunda MediaRecorder yeni izle yeniden kuruluyor. Dugmeler: kendi yayin satirinda kamera-rotate ikonu ve tam ekran oynaticida sag altta yuvarlak kamera dugmesi; satir alt yazisinda "on kamera / arka kamera" gorunuyor.
 
 [2026-09-06 20:15] Sesli arama ses yolu: yeni public/apps/sohbeto-audioroute.js eklendi (sohbetoOO.html icinde discover sonrasi yuklenir, dist-mobile kopyasi da guncel). Arama basladiginda #audioContainer icindeki <audio> ogeleri MutationObserver ile yakalanip AHIZE moduna alinir: setSinkId ile earpiece/receiver/ahize/communications etiketli cikis secilir; hoparlore gecisde speaker/default secilir. Capacitor ortaminda AudioRoute/AudioToggle/NativeAudio eklentisi varsa setSpeakerOn/setAudioMode cagrilir (yoksa sessizce atlanir). window.toggleSpeaker sarildi: motorun isSpeaker durumu korunur, ustune gercek yonlendirme uygulanir; btnSpeaker/btnVideoSpeaker/oocSpeaker gorunumu senkron. Her yeni aramada varsayilan yeniden ahize olur. NOT: tam guvenilir ahize yonlendirmesi tarayici/WebView sinirlari nedeniyle APK tarafinda yerel bir ses yonlendirme eklentisi ister; kod hazir, eklenti gelince otomatik devreye girer.
+
+[2026-12-19 09:50 Ankara] Kullanıcı isteği: Cevapla / Reddet akışı için gerekli kodlar; Supabase tarafında gerekenler ayrıca belirtilsin.
+Sorun: Aranan kişinin uygulaması KAPALIYKEN bildirimdeki "Reddet" arayana ulaşmıyordu (P2P kanalı yok); arayan 25-45 sn "Aranıyor..." ekranında bekliyordu. Web bildirimindeki "Reddet" hiçbir şey yapmıyordu. Web bildirimindeki "Cevapla" (accept) zil sinyali gelmeden basılırsa otomatik cevaplamıyordu. APK'da saklanan ret notu saatler sonra açılışta gönderilip yeni bir aramayı yanlışlıkla reddedebiliyordu. Zil bildirimi arayan vazgeçse de kapanmıyordu.
+Yapıldı:
+ - supabase/arama.sql (YENİ): call_rings tablosu + arama_red_kontrol(p_to) fonksiyonu. → SQL Editor'da RUN edilecek.
+ - supabase/functions/send-push/index.ts: arama bildiriminde zil kaydı yazar, web bildirimine zil kimliği (data.ring) ekler; yeni op=decline (APK: token+secret+from, PWA: ring). → supabase functions deploy send-push
+ - src/pwa/callDecline.ts (YENİ) + push.ts: arama bildirimi gidince 45 sn boyunca 2 sn'de bir ret sorulur; ret görülünce "sohbeto:call-declined".
+ - src/components/Sohbeto.tsx: reddi iframe'e iletir; arama cevaplanınca yoklama durur.
+ - public/apps/sohbetoOO.html: "sohbeto:call-declined" → giden ve henüz cevaplanmamış aramada "Reddedildi" yazıp aramayı kapatır; "accept" = "answer". (Motor dosyalarına dokunulmadı.) dist-mobile kopyası eşitlendi.
+ - public/sw.js (v1.0.9): "Reddet" uygulamayı açmadan reddi sunucuya yazar ve arka plandaki sekmeye haber verir. dist-mobile kopyası eşitlendi.
+ - android-patch/CallActionReceiver.java: Reddet → reddi sunucuya yazar (uygulama açılmadan), uygulama arka planda açıksa anında web tarafına iletir; ret notu 45 sn sonra geçersiz.
+ - android-patch/MainActivity.java: notifyJsDecline() + bayat ret notunu yok sayma.
+ - android-patch/CallNotificationPlugin.java, SohbetoNotifier.java: zil bildirimi 45 sn sonra kendiliğinden kapanır.
+ - src/test/callDecline.test.ts + vitest.config.ts: ret izleme kuralının testi (bunx vitest run).

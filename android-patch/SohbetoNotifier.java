@@ -134,6 +134,8 @@ public final class SohbetoNotifier {
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setOngoing(true)
                 .setAutoCancel(false)
+                // Arayan vazgeçerse zil sonsuza dek çalmasın: 45 sn sonra kapanır.
+                .setTimeoutAfter(45000)
                 .setContentIntent(full)
                 .setFullScreenIntent(full, true)
                 .addAction(0, "Reddet", decline)

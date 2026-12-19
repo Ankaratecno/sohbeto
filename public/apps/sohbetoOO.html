@@ -3060,6 +3060,8 @@
       function handle(d){
         var from = String(d.from || '').trim();
         var isCall = d.kind === 'call';
+        // Web bildirimi düğmesi "accept" adını kullanır; APK "answer". İkisi de cevapla.
+        if (d.act === 'accept') d.act = 'answer';
         // Cevapla niyeti motor açılmadan önce de kaybolmasın: zil sinyali
         // sonradan gelirse motor bu bayrağı görüp aramayı hemen kabul eder.
         if (isCall && d.act === 'answer') {
@@ -3143,6 +3145,31 @@
         var d = ev && ev.data;
         if (!d || typeof d !== 'object' || d.type !== 'sohbeto:push-click') return;
         handle(d);
+      });
+
+      // ---- ARAYAN TARAF: karşı taraf bildirimden "Reddet" dedi ----
+      // Aranan kişinin uygulaması kapalıyken ret P2P'den gelemez; kabuk bunu
+      // sunucudan öğrenip buraya iletir. Yalnızca o kişiye giden ve HENÜZ
+      // cevaplanmamış bir arama varsa uygulanır (bağlanmış görüşme kesilmez).
+      window.addEventListener('message', function(ev){
+        var d = ev && ev.data;
+        if (!d || typeof d !== 'object' || d.type !== 'sohbeto:call-declined') return;
+        try {
+          var cid = (window.SohbetoPeer && d.phone) ? (window.SohbetoPeer.idForNumber(d.phone) || '') : '';
+          if (!cid) return;
+          var outgoing = (typeof activeCallConnId !== 'undefined') && activeCallConnId === cid;
+          var connected = (typeof callStartTime !== 'undefined') && !!callStartTime;
+          if (!outgoing || connected) return;
+          var st = document.getElementById('activeCallStatus');
+          if (st) st.innerText = 'Reddedildi';
+          setTimeout(function(){
+            try {
+              var still = (typeof activeCallConnId !== 'undefined') && activeCallConnId === cid &&
+                          !((typeof callStartTime !== 'undefined') && callStartTime);
+              if (still && typeof window.handleCallSignal === 'function') window.handleCallSignal(cid, 'CALL_REJECT', false);
+            } catch(e){}
+          }, 900);
+        } catch(e){}
       });
       // Kabuk mesajı iframe yüklenmeden önce gelmiş olabilir: adresteki
       // parametreleri de kontrol et.

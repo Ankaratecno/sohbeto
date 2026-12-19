@@ -31,6 +31,26 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    /**
+     * Bildirimden "Reddet" denildi ve uygulama (arka planda da olsa) açık:
+     * web tarafına hemen ilet. Uygulama açık değilse false döner.
+     */
+    static boolean notifyJsDecline(final String from) {
+        final MainActivity a = current;
+        if (a == null) return false;
+        try {
+            a.runOnUiThread(() -> {
+                Intent i = new Intent();
+                i.putExtra("sohbeto_action", "SOHBETO_DECLINE");
+                i.putExtra("sohbeto_from", from == null ? "" : from);
+                a.handleCallIntent(i);
+            });
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     @Override
     public void onCreate(android.os.Bundle savedInstanceState) {
         registerPlugin(BatteryOptimizationPlugin.class);
@@ -49,13 +69,23 @@ public class MainActivity extends BridgeActivity {
         current = this;
         foreground = true;
 
-        // Bildirimden (uygulama açılmadan) reddedilen arama varsa reddi şimdi gönder.
+        // Bildirimden (uygulama açılmadan) AZ ÖNCE reddedilen arama varsa reddi
+        // P2P üzerinden de gönder. Ret zaten sunucuya yazıldı; bu yalnızca yedek.
+        // Bayat not yok sayılır: saatler sonra açılışta yeni bir aramayı
+        // yanlışlıkla reddetmemeli.
         try {
             android.content.SharedPreferences sp =
                 getSharedPreferences(CallActionReceiver.PREFS, MODE_PRIVATE);
             String pending = sp.getString(CallActionReceiver.KEY_PENDING_DECLINE, null);
+            long at = sp.getLong(CallActionReceiver.KEY_PENDING_DECLINE_AT, 0L);
             if (pending != null) {
-                sp.edit().remove(CallActionReceiver.KEY_PENDING_DECLINE).apply();
+                sp.edit()
+                    .remove(CallActionReceiver.KEY_PENDING_DECLINE)
+                    .remove(CallActionReceiver.KEY_PENDING_DECLINE_AT)
+                    .apply();
+            }
+            boolean fresh = System.currentTimeMillis() - at <= CallActionReceiver.PENDING_DECLINE_TTL_MS;
+            if (pending != null && fresh) {
                 Intent i = new Intent();
                 i.putExtra("sohbeto_action", "SOHBETO_DECLINE");
                 i.putExtra("sohbeto_from", pending);

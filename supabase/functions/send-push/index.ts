@@ -10,6 +10,11 @@
 //     Supabase'ine) yazılır.
 //  2) { op: "peek", token, secret } → APK uyanınca kendi biletlerini çeker;
 //     bildirim metnini CİHAZDA oluşturur. Bu yol JWT istemez, cihaz sırrı ister.
+//  3) { op: "decline", ... } → aranan kişi bildirimdeki "Reddet"e bastı.
+//     Uygulama AÇILMADAN çalışır; arayan kişi bunu arama_red_kontrol() ile
+//     görür ve aramayı hemen kapatır (bkz. supabase/arama.sql).
+//       APK : { op:"decline", token, secret, from }   (cihaz sırrı ile)
+//       PWA : { op:"decline", ring }                  (bildirimle gelen tek kullanımlık zil kimliği)
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import webpush from "npm:web-push@3.6.7";
@@ -35,6 +40,19 @@ const PeekSchema = z.object({
   token: z.string().min(20).max(4096),
   secret: z.string().min(16).max(200),
 });
+
+const DeclineSchema = z.union([
+  z.object({
+    op: z.literal("decline"),
+    token: z.string().min(20).max(4096),
+    secret: z.string().min(16).max(200),
+    from: z.string().max(24).optional(),
+  }),
+  z.object({ op: z.literal("decline"), ring: z.string().uuid() }),
+]);
+
+/** Zil kaydının geçerli sayıldığı süre (ms). */
+const RING_WINDOW_MS = 2 * 60 * 1000;
 
 // ---------------------------------------------------------------- FCM v1
 type ServiceAccount = { project_id: string; client_email: string; private_key: string };
@@ -143,6 +161,52 @@ Deno.serve(async (req) => {
       return json({ tickets: list.map((t) => ({ id: t.id, kind: t.kind, from: t.from_phone ?? "", ts: t.created_at })) });
     }
 
+    // ------------------------------------------------------------ 3) REDDET
+    // Aranan kişi bildirimden "Reddet" dedi. JWT istemez: ya cihaz sırrı ya da
+    // yalnızca o bildirime gömülü, tahmin edilemez zil kimliği gerekir.
+    if (rawBody && rawBody.op === "decline") {
+      const d = DeclineSchema.safeParse(rawBody);
+      if (!d.success) return json({ error: "decline parametreleri" }, 400);
+      const since = new Date(Date.now() - RING_WINDOW_MS).toISOString();
+      const nowIso = new Date().toISOString();
+      const normPhone = (v: string) => {
+        const x = v.replace(/[^0-9]/g, "");
+        return x ? `+${x}` : "";
+      };
+
+      if ("ring" in d.data) {
+        const { data: rows, error } = await admin
+          .from("call_rings")
+          .update({ declined_at: nowIso })
+          .eq("id", d.data.ring)
+          .is("declined_at", null)
+          .gte("created_at", since)
+          .select("id");
+        if (error) return json({ declined: 0, note: error.message });
+        return json({ declined: rows?.length ?? 0 });
+      }
+
+      const { data: dev } = await admin
+        .from("fcm_tokens")
+        .select("id, phone, secret")
+        .eq("token", d.data.token)
+        .maybeSingle();
+      if (!dev || dev.secret !== d.data.secret) return json({ error: "Yetkisiz" }, 401);
+      if (!dev.phone) return json({ declined: 0, note: "cihazın numarası yok" });
+
+      let q = admin
+        .from("call_rings")
+        .update({ declined_at: nowIso })
+        .eq("callee_phone", dev.phone)
+        .is("declined_at", null)
+        .gte("created_at", since);
+      const fromPhone = normPhone(d.data.from ?? "");
+      if (fromPhone) q = q.eq("from_phone", fromPhone);
+      const { data: rows, error } = await q.select("id");
+      if (error) return json({ declined: 0, note: error.message });
+      return json({ declined: rows?.length ?? 0 });
+    }
+
     // ------------------------------------------------------------ 1) GÖNDER
     const publicKey = Deno.env.get("VAPID_PUBLIC_KEY")!;
     const privateKey = Deno.env.get("VAPID_PRIVATE_KEY")!;
@@ -189,6 +253,26 @@ Deno.serve(async (req) => {
     const fromPhone = norm(String((data as Record<string, unknown> | undefined)?.["from"] ?? ""));
 
 
+    // ---- Zil kaydı (yalnızca arama): "Reddet" bilgisinin arayana dönebilmesi için.
+    // call_rings tablosu henüz kurulmamışsa (arama.sql çalıştırılmadı) sessizce
+    // atlanır; bildirim gönderimi bundan etkilenmez.
+    const ringByPhone = new Map<string, string>();
+    if (kind === "call" && phoneTargets.length) {
+      const { data: rings, error: ringErr } = await admin
+        .from("call_rings")
+        .insert(
+          phoneTargets.map((p) => ({
+            caller_user: caller.user.id,
+            from_phone: fromPhone || null,
+            callee_phone: p,
+          })),
+        )
+        .select("id, callee_phone");
+      if (ringErr) console.warn("[send-push] zil kaydı yazılamadı:", ringErr.message);
+      (rings ?? []).forEach((r: { id: string; callee_phone: string }) => ringByPhone.set(r.callee_phone, r.id));
+    }
+    const onlyRing = ringByPhone.size === 1 ? [...ringByPhone.values()][0] : undefined;
+
     // ---- a) Web Push (PWA / tarayıcı)
     let query = admin
       .from("push_subscriptions")
@@ -225,22 +309,26 @@ Deno.serve(async (req) => {
     if (subs?.length) {
 
       webpush.setVapidDetails(subject, publicKey, privateKey);
-      const payload = JSON.stringify({
-        title,
-        body,
-        kind,
-        url: url ?? "/",
-        ...(icon ? { icon } : {}),
-        ...(image ? { image } : {}),
-        data: data ?? {},
-        ts: Date.now(),
-      });
+      // Her aboneye kendi zil kimliği gider ("Reddet" bunu geri yollar).
+      const payloadFor = (subPhone?: string | null) => {
+        const ring = (subPhone && ringByPhone.get(subPhone)) || onlyRing;
+        return JSON.stringify({
+          title,
+          body,
+          kind,
+          url: url ?? "/",
+          ...(icon ? { icon } : {}),
+          ...(image ? { image } : {}),
+          data: { ...(data ?? {}), ...(ring ? { ring } : {}) },
+          ts: Date.now(),
+        });
+      };
       await Promise.all(
         subs.map(async (s) => {
           try {
             await webpush.sendNotification(
               { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
-              payload,
+              payloadFor(s.phone),
               { TTL: kind === "call" ? 60 : 3600, urgency: "high" },
             );
             sent++;

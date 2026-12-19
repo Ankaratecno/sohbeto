@@ -11,6 +11,7 @@ import {
 import { setMyKey, getPeerKey, enqueue, fetchQueue, markDelivered } from "@/pwa/asiliveri";
 import { initNativeNotifications } from "@/native/nativeNotify";
 import { syncFcmNames } from "@/native/fcm";
+import { stopDeclineWatch } from "@/pwa/callDecline";
 
 
 
@@ -154,6 +155,18 @@ const Sohbeto: React.FC = () => {
 
 
 
+  // Aranan kişi bildirimden "Reddet" dedi (uygulaması kapalıyken): sunucudan
+  // öğrenilen reddi motora ilet → giden arama ekranı hemen kapanır.
+  useEffect(() => {
+    const onDeclined = (ev: Event) => {
+      const phone = ((ev as CustomEvent).detail as { phone?: string } | null)?.phone;
+      if (!phone) return;
+      frameRef.current?.contentWindow?.postMessage({ type: "sohbeto:call-declined", phone }, "*");
+    };
+    window.addEventListener("sohbeto:call-declined", onDeclined);
+    return () => window.removeEventListener("sohbeto:call-declined", onDeclined);
+  }, []);
+
   // ASILI VERİ: uygulama açıkken sonradan gelen (offline) mesajları düzenli çek.
   useEffect(() => {
     let stopped = false;
@@ -249,6 +262,11 @@ const Sohbeto: React.FC = () => {
         | null;
       if (!d) return;
       const win = frameRef.current?.contentWindow;
+      // Arama cevaplandı → ret yoklamasını durdur.
+      if (d.type === "sohbeto:call-accepted") {
+        stopDeclineWatch();
+        return;
+      }
       if (d.type === "sohbeto:theme-color") {
         if (typeof d.color === "string" && d.color) setBarColor(d.color);
         return;
