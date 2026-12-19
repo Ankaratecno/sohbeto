@@ -32,7 +32,7 @@ jobs:
           java-version: "21"
 
       - name: Android SDK kurulumu
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
       - name: Android platformunu ekle ve senkronize et
         run: |
