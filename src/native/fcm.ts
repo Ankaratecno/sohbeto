@@ -47,6 +47,17 @@ function deviceSecret(): string {
   return s;
 }
 
+/**
+ * Bu cihazın sunucudaki kimliği (token + cihaz sırrı). Uygulama içinden
+ * "Reddet" denildiğinde reddi sunucuya yazmak için kullanılır. Web'de null.
+ */
+export function getFcmCredentials(): { token: string; secret: string } | null {
+  if (!isNativeApp()) return null;
+  const token = cachedToken || localStorage.getItem(TOKEN_KEY) || "";
+  if (!token) return null;
+  return { token, secret: deviceSecret() };
+}
+
 function deviceId(): string {
   let id = localStorage.getItem("sohbeto_device_id");
   if (!id) {

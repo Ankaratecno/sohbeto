@@ -20,7 +20,11 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 /**
- * Tam ekran gelen arama bildirimi (Android 8 / API 26 ve üzeri).
+ * Gelen arama bildirimi (Android 8 / API 26 ve üzeri).
+ *
+ * Telefon kilitliyken / ekranı kapalıyken uygulama KENDİLİĞİNDEN açılmaz:
+ * kilit ekranında Cevapla / Reddet düğmeli bildirim çalar. Tam ekran niyeti
+ * yalnızca telefon o an elde ve açıkken eklenir (kart ekranda kalsın diye).
  *
  * - API 26-28: setFullScreenIntent() izin gerektirmez, doğrudan çalışır.
  * - API 29+  : USE_FULL_SCREEN_INTENT izni manifeste eklidir.
@@ -123,9 +127,12 @@ public class CallNotificationPlugin extends Plugin {
                 // Arayan vazgeçerse zil sonsuza dek çalmasın: 45 sn sonra kapanır.
                 .setTimeoutAfter(45000)
                 .setContentIntent(full)
-                .setFullScreenIntent(full, true)
                 .addAction(0, "Reddet", decline)
                 .addAction(0, "Cevapla", answer);
+
+        // Kilitli / ekranı kapalı telefonda uygulama kendiliğinden açılmasın
+        // (bkz. SohbetoNotifier.deviceInUse).
+        if (SohbetoNotifier.deviceInUse(getContext())) b.setFullScreenIntent(full, true);
 
         // Android 8/9 için sesi bildirime de bağla (kanal yoksa kullanılır).
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
@@ -136,7 +143,10 @@ public class CallNotificationPlugin extends Plugin {
         }
 
         try {
-            NotificationManagerCompat.from(getContext()).notify(CALL_ID, b.build());
+            Notification n = b.build();
+            // Zil, cevaplanana / reddedilene / 45 sn dolana kadar çalmaya devam etsin.
+            n.flags |= Notification.FLAG_INSISTENT;
+            NotificationManagerCompat.from(getContext()).notify(CALL_ID, n);
             JSObject ret = new JSObject();
             ret.put("value", true);
             call.resolve(ret);

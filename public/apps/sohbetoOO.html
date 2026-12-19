@@ -3066,6 +3066,8 @@
         // sonradan gelirse motor bu bayrağı görüp aramayı hemen kabul eder.
         if (isCall && d.act === 'answer') {
           try { window.__sohbetoPendingAnswerFrom = from; } catch(e){}
+          // Uygulama yüklenirken sohbet listesi görünmesin: arama ekranı hemen açılır.
+          showAnswering(from);
         }
         waitReady(function(ok){
           if (!ok) { try { console.warn('[SOHBETO] motor hazır olmadı, bildirim niyeti uygulanamadı'); } catch(e){} return; }
@@ -3083,9 +3085,15 @@
                 return;
               }
 
-              // 2) Zil ekranı zaten açık: anında cevapla.
+              // 2) Zil ekranı zaten açık: "Cevapla" denmişse anında cevapla.
+              //    Bildirimin kendisine dokunulduysa yalnızca ekran gösterilir —
+              //    kullanıcı Cevapla'ya basmadan arama AÇILMAZ.
               if (inc) {
-                if (typeof window.acceptCall === 'function') { window.acceptCall(); return; }
+                if (d.act === 'answer' && typeof window.acceptCall === 'function') {
+                  try { window.__sohbetoAnswered = { conn: inc, at: Date.now() }; } catch(e){}
+                  window.acceptCall();
+                }
+                return;
               }
 
               // 3) Zil sinyali (CALL_RING) henüz gelmedi — P2P bağlantısı yeni
@@ -3097,7 +3105,10 @@
                 try { if (window.SohbetoPeer && window.SohbetoPeer.refresh) window.SohbetoPeer.refresh(connId); } catch(e){}
                 var kind = (d.callKind === 'video') ? 'video' : 'audio';
                 // Cevapla denmişse motor zil ekranını açar açmaz kabul etsin.
-                if (d.act === 'answer') { try { window.__sohbetoAutoAnswer = connId; } catch(e){} }
+                if (d.act === 'answer') {
+                  try { window.__sohbetoAutoAnswer = connId; } catch(e){}
+                  try { window.__sohbetoAnswered = { conn: connId, at: Date.now() }; } catch(e){}
+                }
                 try { if (typeof window.showIncomingCall === 'function') window.showIncomingCall(connId, kind); } catch(e){}
 
                 // Bildirimden "Cevapla" denmişse: motor kabul etmediyse kendimiz kabul et.
@@ -3141,6 +3152,168 @@
           } catch(e){}
         }, 90000);
       }
+      // ---- "Cevapla": arama ekranı anında ----
+      // Bildirimden Cevapla'ya basıldığında uygulama (özellikle soğuk açılışta)
+      // birkaç saniye yüklenir. O sırada sohbet listesi yerine doğrudan
+      // "Bağlanıyor…" arama ekranı gösterilir; görüşme ekranı açılınca kalkar.
+      function cleanNumber(v){ return String(v || '').replace(/[^0-9+]/g, ''); }
+      function answeringName(from){
+        try {
+          var cid = (window.SohbetoPeer && from) ? (window.SohbetoPeer.idForNumber(from) || '') : '';
+          if (cid && typeof window.getDisplayName === 'function') {
+            var n = String(window.getDisplayName(cid) || '').replace(/\[.*?\]/g, '').trim();
+            if (n) return n;
+          }
+        } catch(e){}
+        return cleanNumber(from) || 'Sohbeto';
+      }
+      function hideAnswering(){
+        var el = document.getElementById('sohbetoAnswering');
+        if (el && el.parentNode) el.parentNode.removeChild(el);
+      }
+      function showAnswering(from){
+        try {
+          hideAnswering();
+          var el = document.createElement('div');
+          el.id = 'sohbetoAnswering';
+          el.setAttribute('role', 'dialog');
+          el.setAttribute('aria-label', 'Arama bağlanıyor');
+          el.style.cssText = 'position:fixed;inset:0;z-index:2147483000;display:flex;flex-direction:column;' +
+            'align-items:center;justify-content:space-between;box-sizing:border-box;color:#fff;' +
+            'padding:calc(72px + env(safe-area-inset-top,0px)) 24px calc(56px + env(safe-area-inset-bottom,0px));' +
+            'background:radial-gradient(circle at 50% 30%,#1a2638 0%,#0e1621 70%);' +
+            'font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;';
+          var top = document.createElement('div');
+          top.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;';
+          var av = document.createElement('div');
+          av.style.cssText = 'width:112px;height:112px;border-radius:50%;background:#22344d;display:flex;' +
+            'align-items:center;justify-content:center;font-size:40px;font-weight:600;';
+          var nm = document.createElement('div');
+          nm.id = 'sohbetoAnsweringName';
+          nm.style.cssText = 'font-size:26px;font-weight:600;max-width:80vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+          var st = document.createElement('div');
+          st.id = 'sohbetoAnsweringStatus';
+          st.style.cssText = 'font-size:16px;opacity:.75;';
+          st.textContent = 'Bağlanıyor…';
+          top.appendChild(av); top.appendChild(nm); top.appendChild(st);
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.setAttribute('aria-label', 'Aramayı kapat');
+          btn.style.cssText = 'width:68px;height:68px;border-radius:50%;border:0;background:#e5484d;color:#fff;' +
+            'font-size:28px;line-height:1;cursor:pointer;';
+          btn.textContent = '✕';
+          el.appendChild(top); el.appendChild(btn);
+          function paint(){
+            var n = answeringName(from);
+            nm.textContent = n;
+            av.textContent = (n.replace(/[^A-Za-zÇĞİÖŞÜçğıöşü0-9 ]/g, '').trim().charAt(0) || '?').toUpperCase();
+          }
+          paint();
+          var closed = false, seenActive = 0, started = Date.now();
+          btn.addEventListener('click', function(){
+            closed = true;
+            hideAnswering();
+            handle({ from: from, kind: 'call', act: 'decline' });
+            reportReject(from);
+          });
+          document.body.appendChild(el);
+          var iv = setInterval(function(){
+            if (closed || !document.getElementById('sohbetoAnswering')) { clearInterval(iv); return; }
+            paint();
+            var active = false;
+            try { var a = document.getElementById('activeCallScreen'); active = !!(a && !a.classList.contains('hidden')); } catch(e){}
+            try { var v = document.getElementById('videoContainer'); if (v && v.classList.contains('active')) active = true; } catch(e){}
+            if (active && !seenActive) seenActive = Date.now();
+            // Görüşme ekranı açıldıktan kısa süre sonra kalk (arada sohbet listesi parlamasın).
+            if (seenActive && Date.now() - seenActive > 500) { clearInterval(iv); hideAnswering(); return; }
+            // 30 sn içinde arama kurulamadıysa (arayan vazgeçmiş olabilir) ekranı bırak.
+            if (!seenActive && Date.now() - started > 30000) {
+              clearInterval(iv); hideAnswering();
+              try { window.__sohbetoAutoAnswer = null; window.__sohbetoPendingAnswerFrom = null; } catch(e){}
+            }
+          }, 150);
+        } catch(e){}
+      }
+
+      // ---- "Reddet": sunucuya da yazılsın ----
+      // from: numara ya da bağlantı kimliği. Kabuk reddi sunucuya yazar; arayan
+      // P2P kanalı kurulmamış olsa bile birkaç saniyede görür.
+      function reportReject(from){
+        try {
+          var phone = String(from || '');
+          try {
+            if (window.SohbetoPeer && window.SohbetoPeer.numberFromId) {
+              phone = window.SohbetoPeer.numberFromId(phone) || phone;
+            }
+          } catch(e){}
+          phone = cleanNumber(phone);
+          if (!phone) return;
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage({ type: 'sohbeto:call-rejected', phone: phone }, '*');
+          }
+        } catch(e){}
+      }
+
+      // Motorun rejectCall / quickReply işlevleri ret sinyalini gönderir göndermez
+      // P2P kanalını kapatıyordu; sinyal karşıya varamadan kanal kapanabiliyordu.
+      // Burada kanal kapatma kısa süre ERTELENİR ve ret ayrıca sunucuya yazılır.
+      // (Motor dosyalarına dokunulmaz; işlevler burada sarılır.)
+      (function patchReject(){
+        if (typeof window.rejectCall !== 'function' || typeof window.teardownCallPeer !== 'function') {
+          return setTimeout(patchReject, 200);
+        }
+        function wrap(name){
+          var orig = window[name];
+          if (typeof orig !== 'function' || orig.__sohbetoWrapped) return;
+          var wrapped = function(){
+            var from = '';
+            try { from = (window.state && window.state.incomingCallFrom) || ''; } catch(e){}
+            var td = window.teardownCallPeer;
+            window.teardownCallPeer = function(){};
+            var res;
+            try { res = orig.apply(this, arguments); }
+            finally { window.teardownCallPeer = td; }
+            if (from) {
+              reportReject(from);
+              setTimeout(function(){
+                try {
+                  // Bu arada aynı kişiyle yeni bir arama başladıysa kanala dokunma.
+                  var busy = ((typeof activeCallConnId !== 'undefined') && activeCallConnId === from) ||
+                             (window.state && window.state.incomingCallFrom === from);
+                  if (!busy) td(from);
+                } catch(e){}
+              }, 1500);
+            }
+            return res;
+          };
+          wrapped.__sohbetoWrapped = true;
+          window[name] = wrapped;
+        }
+        wrap('rejectCall');
+        wrap('quickReply');
+      })();
+
+      // Bildirimden cevaplanan aramada, arayanın geciken zil sinyali görüşme
+      // başladıktan SONRA gelirse zil ekranı yeniden açılmasın; kabul yinelenir.
+      (function patchShowIncoming(){
+        var orig = window.showIncomingCall;
+        if (typeof orig !== 'function') return setTimeout(patchShowIncoming, 200);
+        if (orig.__sohbetoWrapped) return;
+        var wrapped = function(conn){
+          try {
+            var a = window.__sohbetoAnswered;
+            var inCall = (typeof activeCallConnId !== 'undefined') && activeCallConnId === conn;
+            if (a && a.conn === conn && inCall && Date.now() - a.at < 20000) {
+              if (typeof window.sendCallSignal === 'function') window.sendCallSignal(conn, 'CALL_ACCEPT###' + a.at);
+              return;
+            }
+          } catch(e){}
+          return orig.apply(this, arguments);
+        };
+        wrapped.__sohbetoWrapped = true;
+        window.showIncomingCall = wrapped;
+      })();
+
       window.addEventListener('message', function(ev){
         var d = ev && ev.data;
         if (!d || typeof d !== 'object' || d.type !== 'sohbeto:push-click') return;

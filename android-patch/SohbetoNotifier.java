@@ -56,6 +56,19 @@ public final class SohbetoNotifier {
         return phone;
     }
 
+    /** Telefon şu an kullanılıyor mu? (ekran açık VE kilit ekranında değil) */
+    static boolean deviceInUse(Context ctx) {
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+            android.app.KeyguardManager km = (android.app.KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
+            boolean screenOn = pm != null && pm.isInteractive();
+            boolean locked = km != null && km.isKeyguardLocked();
+            return screenOn && !locked;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private static Uri rawSound(Context ctx, String name) {
         int resId = ctx.getResources().getIdentifier(name, "raw", ctx.getPackageName());
         if (resId == 0) return null;
@@ -137,9 +150,13 @@ public final class SohbetoNotifier {
                 // Arayan vazgeçerse zil sonsuza dek çalmasın: 45 sn sonra kapanır.
                 .setTimeoutAfter(45000)
                 .setContentIntent(full)
-                .setFullScreenIntent(full, true)
                 .addAction(0, "Reddet", decline)
                 .addAction(0, "Cevapla", answer);
+
+        // Telefon kilitliyken / ekran kapalıyken uygulama KENDİLİĞİNDEN açılmasın:
+        // tam ekran niyeti yalnızca telefon o an elde ve açıkken eklenir (o durumda
+        // sistem uygulamayı açmaz, Cevapla/Reddet kartını ekranda tutar).
+        if (deviceInUse(ctx)) b.setFullScreenIntent(full, true);
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             Uri ring = rawSound(ctx, "ringtone");
@@ -149,7 +166,10 @@ public final class SohbetoNotifier {
         }
 
         try {
-            NotificationManagerCompat.from(ctx).notify(CALL_ID, b.build());
+            Notification n = b.build();
+            // Zil, cevaplanana / reddedilene / 45 sn dolana kadar çalmaya devam etsin.
+            n.flags |= Notification.FLAG_INSISTENT;
+            NotificationManagerCompat.from(ctx).notify(CALL_ID, n);
             return true;
         } catch (SecurityException e) {
             return false;

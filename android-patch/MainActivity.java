@@ -149,7 +149,10 @@ public class MainActivity extends BridgeActivity {
         if (action == null) return;
         final String from = intent.getStringExtra("sohbeto_from");
 
-        if ("SOHBETO_DECLINE".equals(action) || "SOHBETO_ANSWER".equals(action)) {
+        // Uygulama açıldıysa zil artık uygulamanın içinde çalar: bildirimi kapat
+        // (ısrarlı zil bildirimi ile uygulama içi zil üst üste binmesin).
+        if ("SOHBETO_DECLINE".equals(action) || "SOHBETO_ANSWER".equals(action)
+                || "SOHBETO_INCOMING".equals(action)) {
             androidx.core.app.NotificationManagerCompat.from(this).cancel(424242);
         }
 

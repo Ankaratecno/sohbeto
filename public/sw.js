@@ -8,7 +8,7 @@
  * scope ile uyumlu bir path'ten servis edilmelidir.
  * Örn: /sohbeto/sw.js  → register('/sohbeto/sw.js', { scope: '/sohbeto/' })
  */
-const VERSION = "v1.0.9";
+const VERSION = "v1.0.10";
 const PRECACHE = `sohbeto-precache-${VERSION}`;
 const RUNTIME_HTML = `sohbeto-html-${VERSION}`;
 const RUNTIME_ASSETS = `sohbeto-assets-${VERSION}`;
@@ -289,6 +289,8 @@ self.addEventListener("notificationclick", (event) => {
   const target = new URL(data.url || SCOPE, self.location.origin);
   if (data.from) target.searchParams.set("from", data.from);
   if (data.kind) target.searchParams.set("kind", data.kind);
+  // Zil kimliği: uygulama açılınca içeriden "Reddet" denirse sunucuya yazılabilsin.
+  if (data.ring) target.searchParams.set("ring", data.ring);
   target.searchParams.set("act", event.action || "open");
   const targetUrl = target.href;
   if (event.action === "decline") {

@@ -10,8 +10,9 @@ import {
 } from "@/pwa/registry";
 import { setMyKey, getPeerKey, enqueue, fetchQueue, markDelivered } from "@/pwa/asiliveri";
 import { initNativeNotifications } from "@/native/nativeNotify";
-import { syncFcmNames } from "@/native/fcm";
+import { syncFcmNames, getFcmCredentials } from "@/native/fcm";
 import { stopDeclineWatch } from "@/pwa/callDecline";
+import { reportDeclineToServer, rememberRing } from "@/pwa/callDeclineSend";
 
 
 
@@ -83,9 +84,11 @@ const Sohbeto: React.FC = () => {
     const from = url.searchParams.get("from");
     const kind = url.searchParams.get("kind");
     const act = url.searchParams.get("act");
+    // Arama bildirimiyle gelen zil kimliği: içeriden "Reddet" denirse sunucuya yazılır.
+    rememberRing(from, url.searchParams.get("ring"));
     if (from || kind) {
       pendingRef.current = { from: from || undefined, kind: kind || undefined, act: act || undefined };
-      ["from", "kind", "act"].forEach((k) => url.searchParams.delete(k));
+      ["from", "kind", "act", "ring"].forEach((k) => url.searchParams.delete(k));
       window.history.replaceState({}, "", url.pathname + url.search + url.hash);
     }
 
@@ -95,6 +98,7 @@ const Sohbeto: React.FC = () => {
         | { type?: string; action?: string; kind?: string; title?: string; body?: string; data?: Record<string, unknown> }
         | null;
       if (!d) return;
+      rememberRing(d.data?.["from"], d.data?.["ring"]);
       // Uygulama ön plandayken sistem bildirimi gösterilmez; olay iframe'e iletilir.
       if (d.type === "SOHBETO_PUSH_FOREGROUND") {
         frameRef.current?.contentWindow?.postMessage(
@@ -265,6 +269,12 @@ const Sohbeto: React.FC = () => {
       // Arama cevaplandı → ret yoklamasını durdur.
       if (d.type === "sohbeto:call-accepted") {
         stopDeclineWatch();
+        return;
+      }
+      // Uygulamanın içinden "Reddet": P2P sinyaline ek olarak sunucuya da yaz
+      // (kanal henüz kurulmadıysa sinyal kaybolur, arayan çalmaya devam ederdi).
+      if (d.type === "sohbeto:call-rejected") {
+        void reportDeclineToServer(d.phone, getFcmCredentials());
         return;
       }
       if (d.type === "sohbeto:theme-color") {
